@@ -1,97 +1,49 @@
 from flask import Flask, request, jsonify
-from flask_httpauth import HTTPBasicAuth
-from werkzeug.security import generate_password_hash, check_password_hash
 import json
 import os
-from datetime import datetime
 from flask_cors import CORS
+from datetime import datetime
 
 app = Flask(__name__)
-CORS(app, resources={
-    r"/api/*": {"origins": ["https://30-fajr.vercel.app", "http://localhost:3000"]}
-})
-auth = HTTPBasicAuth()
+CORS(app)  # Enable CORS
 
-# Configuration
-DATA_FILE = 'data/videos.json'
-HISTORY_FILE = 'data/history.json'
-USERS = {
-    "admin": generate_password_hash("admin123"),
-    "editor": generate_password_hash("editor123")
-}
+DATA_FILE = 'videos.json'
 
-# Authentication setup
-@auth.verify_password
-def verify_password(username, password):
-    if username in USERS and check_password_hash(USERS[username], password):
-        return username
-    return None
+# Initialize empty JSON file if it doesn't exist
+if not os.path.exists(DATA_FILE):
+    with open(DATA_FILE, 'w') as f:
+        json.dump([], f)
 
-# Helper functions
-def load_data():
-    os.makedirs('data', exist_ok=True)
-    if not os.path.exists(DATA_FILE):
-        with open(DATA_FILE, 'w') as f:
-            json.dump([], f)
-    if not os.path.exists(HISTORY_FILE):
-        with open(HISTORY_FILE, 'w') as f:
-            json.dump([], f)
-    
+def load_videos():
     with open(DATA_FILE, 'r') as f:
-        videos = json.load(f)
-    with open(HISTORY_FILE, 'r') as f:
-        history = json.load(f)
-    return videos, history
+        return json.load(f)
 
-def save_data(videos, history):
+def save_videos(videos):
     with open(DATA_FILE, 'w') as f:
         json.dump(videos, f, indent=2)
-    with open(HISTORY_FILE, 'w') as f:
-        json.dump(history, f, indent=2)
 
-def log_action(username, action, video_data=None):
-    videos, history = load_data()
-    history.append({
-        "timestamp": datetime.now().isoformat(),
-        "username": username,
-        "action": action,
-        "data": video_data
-    })
-    save_data(videos, history)
-
-# API Routes
 @app.route('/api/videos', methods=['GET'])
-@auth.login_required
 def get_videos():
-    videos, _ = load_data()
-    return jsonify(videos)
+    return jsonify(load_videos())
 
 @app.route('/api/videos', methods=['POST'])
-@auth.login_required
 def add_video():
-    videos, history = load_data()
-    new_video = request.json
+    videos = load_videos()
+    new_video = {
+        **request.json,
+        'id': str(datetime.now().timestamp()),  # Unique ID
+        'createdAt': datetime.now().isoformat()
+    }
     videos.append(new_video)
-    log_action(auth.current_user(), "add", new_video)
-    save_data(videos, history)
+    save_videos(videos)
     return jsonify(new_video), 201
 
-@app.route('/api/videos/<int:index>', methods=['DELETE'])
-@auth.login_required
-def delete_video(index):
-    videos, history = load_data()
-    if index < 0 or index >= len(videos):
-        return jsonify({"error": "Invalid index"}), 404
-    deleted = videos.pop(index)
-    log_action(auth.current_user(), "delete", deleted)
-    save_data(videos, history)
-    return jsonify(deleted)
-
-@app.route('/api/history', methods=['GET'])
-@auth.login_required
-def get_history():
-    _, history = load_data()
-    return jsonify(history)
+@app.route('/api/videos/<video_id>', methods=['DELETE'])
+def delete_video(video_id):
+    videos = load_videos()
+    videos = [v for v in videos if v['id'] != video_id]
+    save_videos(videos)
+    return jsonify({'success': True})
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=True, port=5000)
